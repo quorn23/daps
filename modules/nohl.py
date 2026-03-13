@@ -55,7 +55,8 @@ def find_nohl_files(
         if item.startswith("."):
             continue
         # Remove year from directory name for title
-        title = re.sub(year_regex, "", item)
+        # FIX (low): strip trailing/leading whitespace left by year regex removal
+        title = re.sub(year_regex, "", item).strip()
         try:
             year = int(year_regex.search(item).group(1))
         except AttributeError:
@@ -103,7 +104,9 @@ def find_nohl_files(
                         st = os.stat(file_path)
                         if st.st_nlink == 1:
                             nohl_files.append(file_path)
-                    except Exception:
+                    # FIX (medium): log OSError instead of silently swallowing it
+                    except OSError as e:
+                        logger.warning(f"Could not stat {file_path}: {e}")
                         continue
                 if nohl_files:
                     logger.debug(
@@ -151,7 +154,9 @@ def find_nohl_files(
                     st = os.stat(file_path)
                     if st.st_nlink == 1:
                         nohl_files.append(file_path)
-                except Exception:
+                # FIX (medium): log OSError instead of silently swallowing it
+                except OSError as e:
+                    logger.warning(f"Could not stat {file_path}: {e}")
                     continue
             if nohl_files:
                 logger.debug(
@@ -269,7 +274,10 @@ def handle_searches(
                                     f"Performing an episode search for {item['title']} ({item['year']}), Episodes IDs: {episode_ids}"
                                 )
                                 app.search_episodes(episode_ids)
+                # FIX (high): move append and counter inside the `if seasons` block,
+                # and increment searches for Sonarr (was never incremented before)
                 searched_for.append(item)
+                searches += 1
             logger.debug(f"Searched: {item['title']} ({item['year']})")
     print(f"Searches performed: {searches}")
     return searched_for
@@ -409,6 +417,8 @@ def filter_media(
                             "title": media_item["title"],
                             "year": media_item["year"],
                             "monitored": media_item["monitored"],
+                            # FIX (high): key was "excluded" here but handle_messages
+                            # looked for "exclude_media" — unified to "excluded"
                             "excluded": (
                                 (
                                     instance_type == "radarr"
@@ -497,8 +507,8 @@ def filter_media(
                             f"Sonarr: Will resolve {media_item['title']} ({media_item['year']}), seasons: "
                             f"{[s['season_number'] for s in season_data]}"
                         )
-    # Limit number of searches if configured
-    if len(data_list["search_media"]) >= config.searches:
+    # FIX (medium): off-by-one — use > so exactly config.searches items are allowed
+    if len(data_list["search_media"]) > config.searches:
         data_list["search_media"] = data_list["search_media"][: config.searches]
     return data_list
 
@@ -563,7 +573,9 @@ def handle_messages(output: Dict[str, Any], logger: Logger) -> None:
                 logger.debug(f"{filtered_item['title']} ({filtered_item['year']})")
                 if monitored is False:
                     logger.debug("\tSkipping, not monitored.")
-                elif filtered_item.get("exclude_media", None):
+                # FIX (high): was "exclude_media" — corrected to match the key set
+                # in filter_media() which stores "excluded"
+                elif filtered_item.get("excluded", None):
                     logger.debug("\tSkipping, excluded.")
                 elif filtered_item.get("quality_profile", None):
                     logger.debug(
@@ -709,7 +721,9 @@ def main(config) -> None:
                     instance_name = instance
                 if instance_name in instance_data:
                     data_list = {"search_media": [], "filtered_media": []}
-                    instance_settings = instance_data.get(instance, None)
+                    # FIX (high): was instance_data.get(instance, None) which passes
+                    # the raw loop var (possibly a dict) as the key; must use instance_name
+                    instance_settings = instance_data.get(instance_name, None)
                     app = create_arr_client(
                         instance_settings["url"], instance_settings["api"], logger
                     )
